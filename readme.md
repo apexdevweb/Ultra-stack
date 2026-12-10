@@ -34,4 +34,3 @@ _____________________________________________________________
   // 4. Vider toutes les données de la session d'un coup
   sessionStorage.clear();
 
-
