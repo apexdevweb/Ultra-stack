@@ -76,7 +76,10 @@
           <button id="scan" aria-pressed="false">Balayage</button>
           <button id="trails" aria-pressed="false">Sentiers</button>
           <button id="marks" aria-pressed="false">Marques</button>
+          <button id="matrix" aria-pressed="false"
+            title="Pixellisation façon matrice sous les traqueurs en mouvement">Matrice</button>
           <button id="mtrail" aria-pressed="true" title="Les particules fuient le pointeur au survol">Répulsif</button>
+          <button id="glitch" aria-pressed="false" title="Effet glitch par rafales">Glitch</button>
         </div>
         <div class="line">
           <span class="lab">Traqueurs</span>
@@ -103,6 +106,10 @@
           <span class="fs"><span class="lab">Magnétisme</span><input id="trkMag" type="range" min="0" max="200" step="1"
               value="100" aria-label="Intensité du magnétisme des traqueurs envers le curseur"><span class="end rv"
               id="trkMagv">100 %</span></span>
+        </div>
+        <div class="line">
+          <span class="fs"><span class="lab">Glitch</span><input id="glitchI" type="range" min="0" max="100" step="1"
+              value="50" aria-label="Intensité du glitch"><span class="end rv" id="glitchIv">50 %</span></span>
         </div>
         <div class="line">
           <span class="fs"><span class="lab">Taille traqueurs</span><input id="trkSz" type="range" min="20" max="300"

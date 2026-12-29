@@ -26,6 +26,9 @@
     scan: false,
     trails: false,
     marks: false,
+    matrix: false,
+    glitch: false,
+    glitchI: 0.5,
     onWhite: false,
     neg: false,
     trueCol: false,
@@ -1121,10 +1124,11 @@
         ctx.fillStyle = "rgba(" + f[0] + "," + f[1] + "," + f[2] + ",.35)";
         ctx.fillRect(ox, scanY, im.w * s, 1);
       }
-      if (S.links || S.track || S.marks) {
+      if (S.links || S.track || S.marks || S.matrix) {
         updateTrackers(im, rc);
         drawTrackers(im, rc);
       }
+      if (S.glitch) applyGlitch();
       drawHUD(im, rc);
       if (rawMs < 250) ftAvg = ftAvg * 0.92 + rawMs * 0.08;
       if (
@@ -1169,6 +1173,94 @@
   function pad2(n) {
     return n < 10 ? "0" + n : "" + n;
   }
+  var MX = { cs: 0, cols: 0, rows: 0, a: null, g: null };
+  /* matrice : blocs pixellisés qui s'allument sous les traqueurs en mouvement, puis s'effacent vite */
+  function drawMatrix(im, rc, L, tz, rgb) {
+    var cs = Math.round(clamp(5 + 4 * tz, 6, 26)),
+      cols = Math.ceil(W / cs) + 1,
+      rows = Math.ceil(H / cs) + 1;
+    if (MX.cs !== cs || MX.cols !== cols || MX.rows !== rows) {
+      MX.cs = cs;
+      MX.cols = cols;
+      MX.rows = rows;
+      MX.a = new Float32Array(cols * rows);
+      MX.g = new Uint8Array(cols * rows);
+    }
+    var a = MX.a,
+      g = MX.g,
+      t,
+      ox,
+      oy,
+      gx,
+      gy,
+      k,
+      now = performance.now(),
+      dk = Math.pow(0.84, clamp((now - (MX.t || now)) / 16.7, 0, 6));
+    MX.t = now;
+    for (t = 0; t < L; t++) {
+      var sp = Math.abs(TK.vx[t]) + Math.abs(TK.vy[t]);
+      if (sp < 1.4) continue;
+      var h = (4 + TK.hz[t] * 8) * TK.ps[t] * tz,
+        rad = Math.max(1, Math.round((h * 1.15) / cs)),
+        cx0 = (TK.x[t] / cs) | 0,
+        cy0 = (TK.y[t] / cs) | 0,
+        pr = Math.min(1, 0.3 + sp * 0.12);
+      for (oy = -rad; oy <= rad; oy++)
+        for (ox = -rad; ox <= rad; ox++) {
+          gx = cx0 + ox;
+          gy = cy0 + oy;
+          if (
+            gx < 0 ||
+            gy < 0 ||
+            gx >= cols ||
+            gy >= rows ||
+            Math.random() > pr
+          )
+            continue;
+          k = gy * cols + gx;
+          a[k] = 0.65 + Math.random() * 0.35;
+          g[k] = (Math.random() * 16) | 0;
+        }
+    }
+    var HEX = "0123456789ABCDEF",
+      x0 = rc.ox,
+      y0 = rc.oy,
+      useImg = S.trueCol;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = Math.round(cs * 0.7) + 'px "Courier New", monospace';
+    for (gy = 0; gy < rows; gy++)
+      for (gx = 0; gx < cols; gx++) {
+        k = gy * cols + gx;
+        var v = a[k];
+        if (v < 0.03) continue;
+        a[k] = v * dk;
+        var px = gx * cs,
+          py = gy * cs,
+          cx = px + cs / 2,
+          cy = py + cs / 2;
+        var ix = Math.floor((cx - x0) / rc.s),
+          iy = Math.floor((cy - y0) / rc.s);
+        if (ix < 0 || iy < 0 || ix >= im.w || iy >= im.h) continue;
+        var m = iy * im.w + ix;
+        if (im.mask[m] < 0.35) continue;
+        var lum = im.lum[m],
+          c = useImg
+            ? im.rgb[m * 3] + "," + im.rgb[m * 3 + 1] + "," + im.rgb[m * 3 + 2]
+            : rgb;
+        ctx.fillStyle =
+          "rgba(" + c + "," + (v * (0.22 + 0.5 * lum)).toFixed(3) + ")";
+        ctx.fillRect(px + 1, py + 1, cs - 2, cs - 2);
+        if (v > 0.55 && cs >= 9) {
+          ctx.fillStyle = "rgba(" + rgb + "," + v.toFixed(2) + ")";
+          ctx.fillText(HEX.charAt(g[k]), cx, cy + 0.5);
+        } else if (v > 0.35) {
+          ctx.strokeStyle = "rgba(" + rgb + "," + (v * 0.7).toFixed(2) + ")";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + 1.5, py + 1.5, cs - 3, cs - 3);
+        }
+      }
+  }
   function drawTrackers(im, rc) {
     var L = Math.min(TK.n, S.trackers),
       f = fgRGB();
@@ -1176,6 +1268,7 @@
       lrgb = (S.linkCol ? hexRGB(S.linkCol) : f).join(",");
     var lw = Math.max(0.3, S.line),
       tz = S.trkSz;
+    if (S.matrix) drawMatrix(im, rc, L, tz, rgb);
     if (S.links) {
       var D =
           Math.sqrt((rc.s * rc.s * im.w * im.h) / Math.max(L, 1)) *
@@ -1294,6 +1387,71 @@
     }
   }
   /* cadre gradué autour de la scène */
+
+  var GL = { n: 0 };
+  /* glitch : bandes décalées + séparation RVB, par rafales ; intensité = S.glitchI (0..1) */
+  function applyGlitch() {
+    var k = S.glitchI;
+    if (GL.n <= 0) {
+      if (Math.random() < 0.015 + 0.2 * k * k) {
+        GL.n = 2 + (((3 + 6 * k) * Math.random()) | 0);
+      } else return;
+    }
+    GL.n--;
+    var cw = cv.width,
+      ch = cv.height,
+      sc = cw / Math.max(1, W),
+      ns = 1 + (((2 + 12 * k) * Math.random()) | 0),
+      i,
+      x,
+      y,
+      h,
+      sh,
+      sp,
+      d,
+      o,
+      s,
+      ds,
+      dd,
+      xs,
+      xr,
+      xb,
+      ir,
+      ib,
+      ig;
+    for (i = 0; i < ns; i++) {
+      y = (Math.random() * ch) | 0;
+      h = Math.max(
+        1,
+        Math.min(ch - y, ((2 + Math.random() * (6 + 34 * k)) * sc) | 0)
+      );
+      sh = ((Math.random() * 2 - 1) * (6 + 90 * k) * sc) | 0;
+      sp = ((1 + Math.random() * (2 + 14 * k)) * sc) | 0;
+      d = ctx.getImageData(0, y, cw, h);
+      s = d.data;
+      o = ctx.createImageData(cw, h);
+      dd = o.data;
+      for (ds = 0; ds < h; ds++) {
+        var row = ds * cw;
+        for (x = 0; x < cw; x++) {
+          xs = x - sh;
+          xr = (((xs - sp) % cw) + cw) % cw;
+          ig = ((xs % cw) + cw) % cw;
+          xb = (((xs + sp) % cw) + cw) % cw;
+          ir = (row + xr) * 4;
+          ig = (row + ig) * 4;
+          ib = (row + xb) * 4;
+          var q = (row + x) * 4;
+          dd[q] = s[ir];
+          dd[q + 1] = s[ig + 1];
+          dd[q + 2] = s[ib + 2];
+          dd[q + 3] = Math.max(s[ir + 3], s[ig + 3], s[ib + 3]);
+        }
+      }
+      ctx.putImageData(o, 0, y);
+    }
+  }
+
   function drawHUD(im, rc) {
     if (!S.hud) return;
     var pad = 28,
@@ -1511,9 +1669,11 @@
       fn && fn();
     });
   }
-  ["track", "links", "scan", "trails", "marks"].forEach(function (k) {
-    tog("#" + k, k);
-  });
+  ["track", "links", "scan", "trails", "marks", "matrix", "glitch"].forEach(
+    function (k) {
+      tog("#" + k, k);
+    }
+  );
   tog("#hud", "hud");
   tog("#white", "onWhite", function () {
     applyTheme();
@@ -1648,6 +1808,10 @@
   });
   $("#trkFl").addEventListener("input", function () {
     S.trkFl = this.value / 100;
+  });
+  $("#glitchI").addEventListener("input", function () {
+    S.glitchI = this.value / 100;
+    $("#glitchIv").textContent = this.value + " %";
   });
   $("#trkMag").addEventListener("input", function () {
     S.trkMag = this.value / 100;
@@ -1794,7 +1958,7 @@
     $("#dense").classList.toggle("on", v === 650);
   }
   function ensureTrk() {
-    if (!S.track && !S.links && !S.marks) {
+    if (!S.track && !S.links && !S.marks && !S.matrix) {
       S.track = true;
       $("#track").setAttribute("aria-pressed", "true");
     }
@@ -2009,6 +2173,9 @@
     "scan",
     "trails",
     "marks",
+    "matrix",
+    "glitch",
+    "glitchI",
     "onWhite",
     "neg",
     "trueCol",
